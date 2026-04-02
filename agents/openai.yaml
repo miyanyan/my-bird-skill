@@ -1,0 +1,4 @@
+interface:
+  display_name: "My Bird Skill"
+  short_description: "Bird persona and care workflow helper"
+  default_prompt: "Use $my-bird-skill to create or update a bird care dossier for one household bird."

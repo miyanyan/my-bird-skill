@@ -527,6 +527,15 @@ def display_value(language: str, value: Any, fallback_key: str = "not_recorded")
     return translate(language, fallback_key)
 
 
+def first_present(*values: Any) -> str:
+    for value in values:
+        if isinstance(value, str):
+            cleaned = sanitize_text(value)
+            if cleaned:
+                return cleaned
+    return ""
+
+
 def resolve_language(data: dict[str, Any], override: str | None = None) -> str:
     if override:
         return override
@@ -760,7 +769,11 @@ def parse_notes_text(text: str) -> dict[str, Any]:
 
 def text_to_observation(text: str, category: str, event_date: str, tags: list[str]) -> dict[str, Any]:
     cleaned = sanitize_text(text)
-    sentences = [part.strip() for part in re.split(r"[\n。！？!?]+", cleaned) if part.strip()]
+    sentences = [
+        part.strip()
+        for part in re.split(r"(?:\r?\n)+|(?<=[。！？!?])|(?<=[.!?])\s+", cleaned)
+        if part.strip()
+    ]
     summary = sentences[0] if sentences else cleaned[:80]
     details = cleaned if cleaned != summary else ""
     return {
@@ -1023,6 +1036,8 @@ def render_handover(data: dict[str, Any], language: str) -> str:
     care = ensure_dict(data.get("care"))
     health = ensure_dict(data.get("health"))
     contacts = ensure_dict(data.get("contacts"))
+    owner_name = first_present(contacts.get("primary_name"), profile.get("owner"))
+    owner_phone = first_present(contacts.get("primary_phone"))
 
     lines = [
         f"# {display_value(language, profile.get('name'))} - {translate(language, 'handover_title')}",
@@ -1056,7 +1071,7 @@ def render_handover(data: dict[str, Any], language: str) -> str:
         [
             f"## {translate(language, 'contacts')}",
             "",
-            f"- {translate(language, 'owner')}: {display_value(language, contacts.get('primary_name'))} / {display_value(language, contacts.get('primary_phone'))}",
+            f"- {translate(language, 'owner')}: {display_value(language, owner_name)} / {display_value(language, owner_phone)}",
             f"- {translate(language, 'backup')}: {display_value(language, contacts.get('backup_name'))} / {display_value(language, contacts.get('backup_phone'))}",
             f"- {translate(language, 'vet')}: {display_value(language, health.get('vet_clinic'))} / {display_value(language, health.get('vet_contact'))}",
             "",

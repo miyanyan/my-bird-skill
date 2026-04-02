@@ -129,13 +129,16 @@ Chinese users can use the same CLI with localized commands and categories:
 中文用户也可以直接用中文命令和分类：
 
 ```powershell
-uv run my-bird-skill 初始化 --name "团子" --species "虎皮鹦鹉" --language zh
-uv run my-bird-skill 生成 birds/tuan-zi/profile.yaml
-uv run my-bird-skill 记录 birds/tuan-zi/profile.yaml --category 叫声 --summary "傍晚突然连续鸣叫" --render
+uv run my-bird-skill 初始化 --name "团子" --species "虎皮鹦鹉" --language zh --output-dir birds/tuanzi
+uv run my-bird-skill 生成 birds/tuanzi/profile.yaml
+uv run my-bird-skill 记录 birds/tuanzi/profile.yaml --category 叫声 --summary "傍晚突然连续鸣叫" --render
 ```
 
 `init` creates a starter `profile.yaml`, `render` turns that file into Markdown artifacts, `log` appends one dated observation, and `intake` walks through a short interview before creating the same files.
 `init` 会创建 `profile.yaml`，`render` 会重新生成 Markdown 档案，`log` 会追加一条观察，`intake`/`问答` 会通过简短问答直接生成同样的档案文件。
+
+When using non-Latin bird names, prefer `--output-dir` if you want a predictable folder name.
+如果鸟名不是拉丁字母，想要稳定目录名时请优先显式传 `--output-dir`。
 
 ### 4. Deliver The Right Artifact
 

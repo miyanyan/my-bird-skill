@@ -5,6 +5,9 @@ Use this format when another skill, MCP tool, OCR pipeline, or browser reader wa
 If the upstream tool can output structured JSON instead of plain text, prefer [json-handoff-format.md](./json-handoff-format.md).
 如果上游工具可以直接输出结构化 JSON，优先使用 [json-handoff-format.md](./json-handoff-format.md)。
 
+For the top-level unified entry, see [ingest-layer.md](./ingest-layer.md).
+如果要走统一入口，请看 [ingest-layer.md](./ingest-layer.md)。
+
 ## Preferred Interfaces
 
 ### 1. Plain note import

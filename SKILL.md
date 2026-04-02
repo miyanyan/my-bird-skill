@@ -85,6 +85,14 @@ uv run my-bird-skill render birds/pico/profile.yaml
 uv run my-bird-skill log birds/pico/profile.yaml --category vocalization --summary "Loud flock calls after owner left room" --render
 ```
 
+The recommended import entry is now `ingest`:
+现在推荐优先使用统一入口 `ingest`：
+
+```powershell
+uv run my-bird-skill ingest birds/pico/profile.yaml notes/pico.md
+uv run my-bird-skill 导入 birds/pico/profile.yaml extracted.json
+```
+
 If you do not want to edit YAML manually, use guided intake:
 如果你不想手动编辑 YAML，可以直接使用问答录入：
 
@@ -143,6 +151,7 @@ Choose the artifact based on the user task:
 
 - `references/intake-schema.md`: field-by-field intake schema and what to capture
 - `references/bird-observation-guide.md`: bird behavior framing, signal categories, and safety boundaries
+- `references/ingest-layer.md`: unified ingest contract and auto-detection rules
 - `references/note-import-format.md`: recommended Markdown format for importing owner notes
 - `references/skill-handoff-format.md`: handoff contract for other skills that already extracted text
 - `references/json-handoff-format.md`: stable JSON schema for machine-to-machine import

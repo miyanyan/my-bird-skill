@@ -24,7 +24,9 @@ OBSERVATION_CATEGORIES = (
     "other",
 )
 SUPPORTED_LANGUAGES = ("bilingual", "en", "zh")
+INGEST_KINDS = ("auto", "notes", "text", "json")
 COMMAND_ALIASES = {
+    "ingest": "ingest",
     "intake": "intake",
     "import-notes": "import-notes",
     "import-text": "import-text",
@@ -38,7 +40,8 @@ COMMAND_ALIASES = {
     "日志": "log",
     "录入": "intake",
     "问答": "intake",
-    "导入": "import-notes",
+    "导入": "ingest",
+    "统一导入": "ingest",
     "导入笔记": "import-notes",
     "导入文本": "import-text",
     "文本导入": "import-text",
@@ -667,6 +670,10 @@ def parse_observation_block(lines: list[str]) -> dict[str, Any] | None:
 
 def parse_notes_file(notes_path: Path) -> dict[str, Any]:
     text = notes_path.read_text(encoding="utf-8")
+    return parse_notes_text(text)
+
+
+def parse_notes_text(text: str) -> dict[str, Any]:
     lines = text.splitlines()
     parsed: dict[str, Any] = {"notes": [], "observations": []}
     current_section: str | None = None
@@ -765,6 +772,38 @@ def text_to_observation(text: str, category: str, event_date: str, tags: list[st
     }
 
 
+def guess_ingest_kind(source_name: str | None, text: str) -> str:
+    normalized_name = source_name.lower() if source_name else ""
+    suffix = Path(normalized_name).suffix.lower() if normalized_name else ""
+    stripped = text.lstrip()
+
+    if suffix == ".json":
+        return "json"
+    if suffix in {".md", ".markdown"}:
+        return "notes"
+    if suffix == ".txt":
+        if stripped.startswith("{"):
+            return "json"
+        parsed = parse_notes_text(text)
+        structured_sections = [
+            key for key in ("profile", "traits", "routine", "care", "health", "contacts") if parsed.get(key)
+        ]
+        if structured_sections or parsed.get("observations"):
+            return "notes"
+        return "text"
+
+    if stripped.startswith("{"):
+        return "json"
+
+    parsed = parse_notes_text(text)
+    structured_sections = [
+        key for key in ("profile", "traits", "routine", "care", "health", "contacts") if parsed.get(key)
+    ]
+    if structured_sections or parsed.get("observations"):
+        return "notes"
+    return "text"
+
+
 def merge_notes_into_profile(profile: dict[str, Any], imported: dict[str, Any]) -> dict[str, Any]:
     merged = deepcopy(profile)
 
@@ -856,6 +895,53 @@ def normalize_import_payload(payload: dict[str, Any]) -> dict[str, Any]:
         normalized["observations"] = normalized_items
 
     return normalized
+
+
+def build_text_import_payload(text: str, target: str, category: str, event_date: str, tags: list[str]) -> dict[str, Any]:
+    if target == "notes":
+        return {"notes": [sanitize_text(text)], "observations": []}
+    return {
+        "notes": [],
+        "observations": [text_to_observation(text, category, event_date, tags)],
+    }
+
+
+def load_json_payload_from_text(json_text: str) -> dict[str, Any]:
+    if not sanitize_text(json_text):
+        raise ValueError("No JSON provided. Pass a file path or pipe JSON through stdin.")
+
+    try:
+        payload = json.loads(json_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON input: {exc}") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError("JSON input must be an object at the top level.")
+
+    return normalize_import_payload(payload)
+
+
+def apply_import_to_profile(
+    profile_path: Path,
+    imported: dict[str, Any],
+    language_override: str | None,
+    output_dir: str | None,
+    no_render: bool,
+    success_message: str,
+) -> int:
+    profile = merge_profile_defaults(load_yaml(profile_path))
+    merged = merge_notes_into_profile(profile, imported)
+    language = resolve_language(merged, language_override)
+    merged["profile"]["preferred_language"] = language
+    write_yaml(profile_path, merged)
+    print(success_message)
+
+    if not no_render:
+        resolved_output_dir = infer_output_dir(profile_path, output_dir)
+        rendered = write_outputs(merged, resolved_output_dir, language)
+        for path in rendered:
+            print(f"Rendered {path}")
+    return 0
 
 
 def render_persona(data: dict[str, Any], language: str) -> str:
@@ -1094,6 +1180,51 @@ def create_import_notes_parser(subparsers: argparse._SubParsersAction[argparse.A
     parser.set_defaults(handler=handle_import_notes)
 
 
+def create_ingest_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = subparsers.add_parser(
+        "ingest",
+        help="Unified ingest entry for notes, text, and JSON | 统一导入入口",
+    )
+    parser.add_argument("profile_path", help="Path to profile.yaml")
+    parser.add_argument(
+        "source",
+        nargs="?",
+        help="Source file path. If omitted, use --text or read from stdin",
+    )
+    parser.add_argument("--text", help="Direct inline text input")
+    parser.add_argument(
+        "--kind",
+        choices=INGEST_KINDS,
+        default="auto",
+        help="Source kind: auto, notes, text, or json",
+    )
+    parser.add_argument(
+        "--target",
+        choices=("notes", "observations"),
+        default="notes",
+        help="Where plain text should be stored",
+    )
+    parser.add_argument(
+        "--category",
+        default="other",
+        help="Observation category when plain text is stored as observations",
+    )
+    parser.add_argument("--date", default=iso_today(), help="Observation date when target=observations")
+    parser.add_argument("--tag", action="append", default=[], help="Repeatable tag when target=observations")
+    parser.add_argument("--output-dir", help="Directory for rendered artifacts")
+    parser.add_argument(
+        "--language",
+        choices=SUPPORTED_LANGUAGES,
+        help="Override the stored profile language after ingest and persist it",
+    )
+    parser.add_argument(
+        "--no-render",
+        action="store_true",
+        help="Skip rendering artifacts after ingest",
+    )
+    parser.set_defaults(handler=handle_ingest)
+
+
 def create_import_text_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = subparsers.add_parser(
         "import-text",
@@ -1263,96 +1394,104 @@ def handle_import_notes(args: argparse.Namespace) -> int:
     if notes_path.suffix.lower() not in {".md", ".markdown", ".txt"}:
         raise ValueError("Notes import currently supports .md, .markdown, and .txt files.")
 
-    profile = merge_profile_defaults(load_yaml(profile_path))
     imported = parse_notes_file(notes_path)
-    merged = merge_notes_into_profile(profile, imported)
-    language = resolve_language(merged, args.language)
-    merged["profile"]["preferred_language"] = language
-    write_yaml(profile_path, merged)
-    print(f"Imported notes from {notes_path} into {profile_path}")
-
-    if not args.no_render:
-        output_dir = infer_output_dir(profile_path, args.output_dir)
-        rendered = write_outputs(merged, output_dir, language)
-        for path in rendered:
-            print(f"Rendered {path}")
-    return 0
+    return apply_import_to_profile(
+        profile_path=profile_path,
+        imported=imported,
+        language_override=args.language,
+        output_dir=args.output_dir,
+        no_render=args.no_render,
+        success_message=f"Imported notes from {notes_path} into {profile_path}",
+    )
 
 
 def handle_import_text(args: argparse.Namespace) -> int:
     profile_path = Path(args.profile_path)
-    profile = merge_profile_defaults(load_yaml(profile_path))
-    language = resolve_language(profile, args.language)
-    merged = deepcopy(profile)
-    merged["profile"]["preferred_language"] = language
 
     raw_text = args.text if args.text is not None else sys.stdin.read()
     text = sanitize_text(raw_text)
     if not text:
         raise ValueError("No text provided. Use --text or pipe content through stdin.")
 
-    if args.target == "notes":
-        merged["notes"] = dedupe_preserve(normalize_list(merged.get("notes")) + [text])
-    else:
-        observations = merged.get("observations")
-        if not isinstance(observations, list):
-            observations = []
-        observation = text_to_observation(text, args.category, args.date, args.tag)
-        exists = any(
-            isinstance(item, dict)
-            and str(item.get("date", "")) == observation["date"]
-            and str(item.get("category", "")) == observation["category"]
-            and str(item.get("summary", "")) == observation["summary"]
-            for item in observations
-        )
-        if not exists:
-            observations.append(observation)
-        merged["observations"] = observations
-
-    write_yaml(profile_path, merged)
-    print(f"Imported text into {profile_path}")
-
-    if not args.no_render:
-        output_dir = infer_output_dir(profile_path, args.output_dir)
-        rendered = write_outputs(merged, output_dir, language)
-        for path in rendered:
-            print(f"Rendered {path}")
-    return 0
+    imported = build_text_import_payload(text, args.target, args.category, args.date, args.tag)
+    return apply_import_to_profile(
+        profile_path=profile_path,
+        imported=imported,
+        language_override=args.language,
+        output_dir=args.output_dir,
+        no_render=args.no_render,
+        success_message=f"Imported text into {profile_path}",
+    )
 
 
 def handle_import_json(args: argparse.Namespace) -> int:
     profile_path = Path(args.profile_path)
-    profile = merge_profile_defaults(load_yaml(profile_path))
 
     if args.json_path:
         json_text = Path(args.json_path).read_text(encoding="utf-8")
     else:
         json_text = sys.stdin.read()
 
-    if not sanitize_text(json_text):
-        raise ValueError("No JSON provided. Pass a file path or pipe JSON through stdin.")
+    imported = load_json_payload_from_text(json_text)
+    return apply_import_to_profile(
+        profile_path=profile_path,
+        imported=imported,
+        language_override=args.language,
+        output_dir=args.output_dir,
+        no_render=args.no_render,
+        success_message=f"Imported JSON into {profile_path}",
+    )
 
-    try:
-        payload = json.loads(json_text)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid JSON input: {exc}") from exc
 
-    if not isinstance(payload, dict):
-        raise ValueError("JSON input must be an object at the top level.")
+def handle_ingest(args: argparse.Namespace) -> int:
+    profile_path = Path(args.profile_path)
 
-    imported = normalize_import_payload(payload)
-    merged = merge_notes_into_profile(profile, imported)
-    language = resolve_language(merged, args.language)
-    merged["profile"]["preferred_language"] = language
-    write_yaml(profile_path, merged)
-    print(f"Imported JSON into {profile_path}")
+    if args.source and args.text is not None:
+        raise ValueError("Use either a source file or --text, not both.")
 
-    if not args.no_render:
-        output_dir = infer_output_dir(profile_path, args.output_dir)
-        rendered = write_outputs(merged, output_dir, language)
-        for path in rendered:
-            print(f"Rendered {path}")
-    return 0
+    source_name: str | None = None
+    raw_text: str
+    if args.text is not None:
+        source_name = None
+        raw_text = args.text
+    elif args.source:
+        source_path = Path(args.source)
+        raw_text = source_path.read_text(encoding="utf-8")
+        source_name = source_path.name
+    else:
+        raw_text = sys.stdin.read()
+        source_name = None
+
+    text = raw_text
+    if not sanitize_text(text):
+        raise ValueError("No input provided. Pass a source file, use --text, or pipe content through stdin.")
+
+    kind = args.kind
+    if kind == "auto":
+        kind = guess_ingest_kind(source_name, text)
+
+    if kind == "notes":
+        imported = parse_notes_text(text)
+    elif kind == "json":
+        imported = load_json_payload_from_text(text)
+    else:
+        imported = build_text_import_payload(
+            sanitize_text(text),
+            args.target,
+            args.category,
+            args.date,
+            args.tag,
+        )
+
+    origin = args.source if args.source else ("inline text" if args.text is not None else "stdin")
+    return apply_import_to_profile(
+        profile_path=profile_path,
+        imported=imported,
+        language_override=args.language,
+        output_dir=args.output_dir,
+        no_render=args.no_render,
+        success_message=f"Ingested {kind} input from {origin} into {profile_path}",
+    )
 
 
 def handle_render(args: argparse.Namespace) -> int:
@@ -1406,6 +1545,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     create_init_parser(subparsers)
     create_intake_parser(subparsers)
+    create_ingest_parser(subparsers)
     create_import_notes_parser(subparsers)
     create_import_text_parser(subparsers)
     create_import_json_parser(subparsers)
